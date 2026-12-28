@@ -10,6 +10,11 @@ import {
   fetchKeywordMetricsForList,
 } from "@/server/lib/dataforseo";
 import { AppError } from "@/server/lib/errors";
+import {
+  getSerpPricing,
+  quoteRankCheck,
+  resolveRankCheckSerpPlan,
+} from "@/server/lib/serp-provider";
 import { isHostedServerAuthMode } from "@/server/lib/runtime-env";
 import {
   getKeywordDataCountryCode,
@@ -18,12 +23,12 @@ import {
 import {
   BASE_KEYWORDS_PER_CONFIG,
   devicesCount,
-  estimateRankCheckCredits,
   estimateScheduledRankCheckCredits,
   isScheduledRankTrackingInterval,
   keywordsPerConfigForPlan,
   MAX_KEYWORDS_PER_CONFIG,
 } from "@/shared/rank-tracking";
+import { cleanKeywordText } from "@/shared/keyword-text";
 
 /**
  * How many keywords the organization's plan lets one tracker hold, for a
@@ -59,19 +64,19 @@ async function addKeywords(
   const newRows: (typeof rankTrackingKeywords.$inferInsert)[] = [];
 
   for (const raw of keywords) {
-    const trimmed = raw.trim();
+    const cleaned = cleanKeywordText(raw);
     // Lowercase with the tracker's language: Turkish "İstanbul" and "KIRMIZI"
     // become "istanbul" and "kırmızı", not different words.
     const normalized = matchCase
-      ? trimmed
-      : trimmed.toLocaleLowerCase(config.languageCode);
+      ? cleaned
+      : cleaned.toLocaleLowerCase(config.languageCode);
     if (
       normalized &&
       !seen.has(normalized) &&
       !existingKeywords.has(normalized) &&
       // Rows added before language-aware lowercasing used toLowerCase(), so
       // a Turkish re-add must not create a twin of that older row.
-      (matchCase || !existingKeywords.has(trimmed.toLowerCase()))
+      (matchCase || !existingKeywords.has(cleaned.toLowerCase()))
     ) {
       seen.add(normalized);
       newRows.push({
@@ -103,11 +108,15 @@ async function addKeywords(
   let scheduledEstimate:
     | ReturnType<typeof estimateScheduledRankCheckCredits>
     | undefined;
-  if (rows.length > 0 && scheduleInterval) {
+  const pricing =
+    rows.length > 0 && scheduleInterval ? await getSerpPricing(config) : null;
+  if (pricing && scheduleInterval) {
     scheduledEstimate = estimateScheduledRankCheckCredits(
-      [...existing, ...rows].map((kw) => kw.keyword),
-      config.devices,
-      config.serpDepth,
+      quoteRankCheck(
+        pricing,
+        [...existing, ...rows].map((kw) => kw.keyword),
+        config,
+      ),
       scheduleInterval,
     );
     if (
@@ -126,7 +135,7 @@ async function addKeywords(
       : [];
 
   if (
-    scheduledEstimate &&
+    pricing &&
     scheduleInterval &&
     addedIds.length > 0 &&
     approval.kind === "credit_ceiling"
@@ -134,9 +143,11 @@ async function addKeywords(
     const persisted =
       await RankTrackingRepository.getKeywordsForConfig(configId);
     scheduledEstimate = estimateScheduledRankCheckCredits(
-      persisted.map((kw) => kw.keyword),
-      config.devices,
-      config.serpDepth,
+      quoteRankCheck(
+        pricing,
+        persisted.map((kw) => kw.keyword),
+        config,
+      ),
       scheduleInterval,
     );
     if (
@@ -185,6 +196,7 @@ async function estimateCost(
   projectId: string,
   organizationId: string,
   additionalKeywords: readonly string[] = [],
+  requestedSchedule?: "daily" | "weekly" | "monthly",
 ) {
   const config = await getValidatedConfig(configId, projectId);
   const existing = await RankTrackingRepository.getKeywordsForConfig(configId);
@@ -198,16 +210,11 @@ async function estimateCost(
     ...additionalKeywords,
   ].slice(0, Math.max(existingKeywordCount, limit));
   const keywordCount = keywords.length;
-  const { costUsd, costCredits } = estimateRankCheckCredits(
+  const { costUsd, costCredits, pricing } = await resolveRankCheckSerpPlan(
+    config,
     keywords,
-    config.devices,
-    config.serpDepth,
   );
-  const scheduleInterval = isScheduledRankTrackingInterval(
-    config.scheduleInterval,
-  )
-    ? config.scheduleInterval
-    : null;
+  const scheduleInterval = requestedSchedule ?? config.scheduleInterval;
   return {
     costUsd,
     costCredits,
@@ -216,14 +223,50 @@ async function estimateCost(
     totalChecks: keywordCount * devicesCount(config.devices),
     existingKeywordCount,
     additionalKeywordCount: keywordCount - existingKeywordCount,
-    scheduledEstimate: scheduleInterval
+    scheduledEstimate: isScheduledRankTrackingInterval(scheduleInterval)
       ? estimateScheduledRankCheckCredits(
-          keywords,
-          config.devices,
-          config.serpDepth,
+          quoteRankCheck(pricing, keywords, config),
           scheduleInterval,
         )
       : undefined,
+  };
+}
+
+async function previewCost(input: {
+  projectId: string;
+  configId?: string;
+  locationCode: number;
+  devices: "desktop" | "mobile" | "both";
+  serpDepth: number;
+}) {
+  const pricing = await getSerpPricing(input);
+  if (input.configId) {
+    await getValidatedConfig(input.configId, input.projectId);
+    const rows = await RankTrackingRepository.getKeywordsForConfig(
+      input.configId,
+    );
+    if (rows.length) {
+      const cost = quoteRankCheck(
+        pricing,
+        rows.map((row) => row.keyword),
+        input,
+      );
+      return {
+        keywordCount: rows.length,
+        perCheck: cost.costUsd,
+        perScheduledCheck: cost.costUsd,
+      };
+    }
+  }
+  // The form shows a single plain keyword and a 50-keyword monthly example.
+  return {
+    keywordCount: 0,
+    perCheck: quoteRankCheck(pricing, [""], input).costUsd,
+    perScheduledCheck: quoteRankCheck(
+      pricing,
+      Array<string>(50).fill(""),
+      input,
+    ).costUsd,
   };
 }
 
@@ -330,7 +373,7 @@ export async function requireRankCheckAccess(organizationId: string) {
   if (await customerHasPaidPlan(organizationId)) return;
   throw new AppError(
     "PAYMENT_REQUIRED",
-    "Upgrade to the paid plan to run rank checks",
+    "Rank checks need a paid OpenSEO plan, and this account doesn't have one.",
   );
 }
 
@@ -388,6 +431,7 @@ async function refreshKeywordMetrics(
 }
 
 export const RankTrackingKeywordService = {
+  previewCost,
   addKeywords,
   prepareCopiedKeywords,
   removeKeywords,

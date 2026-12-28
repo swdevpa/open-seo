@@ -6,11 +6,11 @@ import {
   Difficulty,
   fmtDecimal,
   fmtInt,
-  fmtMoney,
   IntentLabel,
   type GridColumn,
   type GridSort,
 } from "@/client/components/optic";
+import { cpcHelp, formatUsd, type Money } from "@/client/lib/money";
 import type { SavedKeywordRow } from "@/types/keywords";
 import { TagChip } from "./TagChip";
 import { formatFetchedDate, toKeywordIntent } from "./savedKeywordsUtils";
@@ -22,6 +22,7 @@ const nil = <span className="o-nil">–</span>;
 
 export function SavedKeywordsTable({
   projectId,
+  money,
   rows,
   sort,
   onSort,
@@ -31,19 +32,23 @@ export function SavedKeywordsTable({
   onToggleTag,
   showTags,
   compact,
+  loading = false,
 }: {
-  projectId: string;
+  projectId?: string;
+  money: Money;
   rows: SavedKeywordRow[];
   sort: GridSort | undefined;
   onSort: (field: string) => void;
-  selected: Set<string>;
-  onSelect: (next: Set<string>) => void;
+  selected?: Set<string>;
+  onSelect?: (next: Set<string>) => void;
   selectedTagIds: string[];
   onToggleTag: (tagId: string) => void;
   /** The project has tags, so the Tags column earns its place. */
   showTags: boolean;
   /** Narrow screens: no hover actions. */
   compact: boolean;
+  /** Ghost rows in the table's own columns while the first page loads. */
+  loading?: boolean | number;
 }) {
   const columns: GridColumn<SavedKeywordRow>[] = [
     {
@@ -82,9 +87,9 @@ export function SavedKeywordsTable({
       width: "76px",
       align: "end",
       sortable: true,
-      help: "Cost per click in USD",
+      help: cpcHelp(money),
       hideBelow: 820,
-      cell: (row) => (row.cpc == null ? nil : fmtMoney(row.cpc)),
+      cell: (row) => (row.cpc == null ? nil : formatUsd(row.cpc, money)),
     },
     {
       id: "competition",
@@ -146,16 +151,20 @@ export function SavedKeywordsTable({
 
   return (
     <DataGrid
+      virtualize
       label="Saved keywords"
       columns={showTags ? columns : columns.filter((c) => c.id !== "tags")}
       rows={rows}
       getRowId={(row) => row.id}
+      loading={loading}
       sort={sort}
       onSort={onSort}
-      selection={{ selected, onChange: onSelect }}
+      selection={
+        selected && onSelect ? { selected, onChange: onSelect } : undefined
+      }
       actionsWidth="72px"
       rowActions={
-        compact
+        compact || !projectId
           ? undefined
           : (row) => (
               <>

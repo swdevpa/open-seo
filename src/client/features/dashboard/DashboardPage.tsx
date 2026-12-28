@@ -1,3 +1,5 @@
+import { useReadOnly } from "@/client/features/team/readOnly";
+import { rankSummariesQueryOptions } from "@/client/features/rank-tracking/queries";
 import { useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -10,6 +12,7 @@ import {
   PageFrame,
   PageHead,
   SectionMessage,
+  SkeletonRows,
   useLozenge,
 } from "@/client/components/optic";
 import type { dashboardSiteTabSchema } from "@/types/schemas/dashboard";
@@ -25,12 +28,13 @@ import {
 } from "./DashboardAgentCard";
 import { WorkspaceMergeBanner } from "./WorkspaceMergeBanner";
 import { SearchPanel } from "./SearchPanel";
-import { Ga4Card } from "./Ga4Card";
+import { AnalyticsCard } from "./AnalyticsCard";
 import { RankingsPanel } from "./RankingsPanel";
 import { SiteHealthPanel } from "./SiteHealthPanel";
 import { DashboardLinkActivity } from "./DashboardLinkActivity";
 import { DashboardKeywords } from "./DashboardKeywords";
 import { DashboardBacklinks } from "./DashboardBacklinks";
+import { OverviewSkeleton, DashboardPlaceholder } from "./DashboardSkeleton";
 import { Ghost } from "./parts";
 
 type Tab = z.infer<typeof dashboardSiteTabSchema>;
@@ -48,13 +52,16 @@ const TABS: { value: Tab; label: string }[] = [
  */
 export function DashboardPage({
   projectId,
-  tab = "overview",
+  tab: requestedTab = "overview",
   onTabChange,
 }: {
   projectId: string;
   tab?: Tab;
   onTabChange: (tab: Tab) => void;
 }) {
+  const readOnly = useReadOnly();
+  const tab =
+    readOnly && requestedTab === "backlinks" ? "overview" : requestedTab;
   const activationQuery = useQuery({
     queryKey: ["dashboardActivation", projectId],
     queryFn: () => getDashboardActivation({ data: { projectId } }),
@@ -65,9 +72,14 @@ export function DashboardPage({
   });
   const overviewQuery = useQuery({
     queryKey: ["dashboardOverview", projectId],
+    enabled: tab === "overview",
     queryFn: () => getDashboardOverview({ data: { projectId } }),
     refetchInterval: (query) =>
       query.state.data?.audit?.status === AuditStatus.Running ? 3000 : false,
+  });
+  const rankSummariesQuery = useQuery({
+    ...rankSummariesQueryOptions(projectId),
+    enabled: tab === "overview",
   });
 
   const activation = activationQuery.data;
@@ -75,7 +87,7 @@ export function DashboardPage({
 
   if (activationQuery.isError && !activation) {
     return (
-      <DashboardFrame title="Dashboard" tab={tab} onTabChange={onTabChange}>
+      <DashboardFrame tab={tab} onTabChange={onTabChange}>
         <section className="o-panel o-thick o-cast">
           <SectionMessage
             icon={WarningIcon}
@@ -102,16 +114,12 @@ export function DashboardPage({
     );
   }
 
-  // Wait for the overview too: rendering panels from `overview === undefined`
-  // flashes their empty states once the real data lands. An overview error
-  // falls through so the page still loads, with the error in the site health
-  // panel.
-  if (!activation || overviewQuery.isPending) {
-    return <DashboardSkeleton tab={tab} />;
-  }
+  // Activation identifies which cards can load. Leave slow tracker and site
+  // health reads in their own slots, without flashing first-run actions.
+  if (!activation) return <DashboardSkeleton tab={tab} />;
 
   const gscConnected = activation.gsc.connected;
-  const ga4Connected = activation.ga4.connected;
+  const analyticsProvider = activation.analytics.provider;
   const agentConnected = isAgentConnected(activation);
   // An agent is connected, but no one in the organization has used OpenSEO
   // from one yet.
@@ -121,24 +129,25 @@ export function DashboardPage({
 
   return (
     <DashboardFrame
-      title={activation.domain || "Dashboard"}
       tab={tab}
       onTabChange={onTabChange}
       actions={
-        <Link
-          to="/p/$projectId/settings"
-          params={{ projectId }}
-          className="o-btn o-btn-secondary o-sm"
-        >
-          <GearSixIcon aria-hidden />
-          Project settings
-        </Link>
+        !readOnly && (
+          <Link
+            to="/p/$projectId/settings"
+            params={{ projectId }}
+            className="o-btn o-btn-secondary o-sm"
+          >
+            <GearSixIcon aria-hidden />
+            Project settings
+          </Link>
+        )
       }
     >
       {/* The agent cards are separate from the checklist's agent step:
           skipping the step leaves the cards, and dismissing the cards leaves
           the step. */}
-      {usesBetterAuthClient() && !activation.mcp.cardDismissed ? (
+      {!readOnly && usesBetterAuthClient() && !activation.mcp.cardDismissed ? (
         !agentConnected ? (
           <DashboardAgentCard projectId={projectId} />
         ) : agentNeverUsed ? (
@@ -149,7 +158,7 @@ export function DashboardPage({
         ) : null
       ) : null}
 
-      <WorkspaceMergeBanner />
+      {!readOnly && <WorkspaceMergeBanner />}
 
       {activationQuery.isError ? (
         <RefreshError
@@ -164,11 +173,13 @@ export function DashboardPage({
 
       {tab === "overview" ? (
         <>
-          <DashboardOnboarding
-            key={projectId}
-            projectId={projectId}
-            activation={activation}
-          />
+          {!readOnly && (
+            <DashboardOnboarding
+              key={projectId}
+              projectId={projectId}
+              activation={activation}
+            />
+          )}
           {/* One fixed order for every project, so connecting or scanning
               fills a panel in place. Only the open view mounts, so the paid
               backlink lists load only when their view opens. */}
@@ -178,19 +189,31 @@ export function DashboardPage({
               connected={gscConnected}
               siteUrl={activation.gsc.siteUrl}
             />
-            {ga4Connected || !activation.ga4.cardDismissedAt ? (
-              <Ga4Card projectId={projectId} connected={ga4Connected} />
+            {analyticsProvider ||
+            (!readOnly && !activation.analytics.cardDismissedAt) ? (
+              <AnalyticsCard
+                projectId={projectId}
+                provider={analyticsProvider}
+              />
             ) : null}
-            <RankingsPanel projectId={projectId} domain={activation.domain} />
-            <SiteHealthPanel
-              projectId={projectId}
-              domain={activation.domain}
-              audit={overview?.audit ?? null}
-              error={overviewQuery.isError ? overviewQuery.error : null}
-              retrying={overviewQuery.isFetching}
-              onRetry={() => void overviewQuery.refetch()}
-            />
-            {activation.domain ? (
+            {rankSummariesQuery.isPending ? (
+              <DashboardPlaceholder card="stats" />
+            ) : (
+              <RankingsPanel projectId={projectId} domain={activation.domain} />
+            )}
+            {overviewQuery.isPending ? (
+              <DashboardPlaceholder card="stats" />
+            ) : (
+              <SiteHealthPanel
+                projectId={projectId}
+                domain={activation.domain}
+                audit={overview?.audit ?? null}
+                error={overviewQuery.isError ? overviewQuery.error : null}
+                retrying={overviewQuery.isFetching}
+                onRetry={() => void overviewQuery.refetch()}
+              />
+            )}
+            {!readOnly && activation.domain ? (
               <DashboardLinkActivity
                 projectId={projectId}
                 domain={activation.domain}
@@ -241,14 +264,16 @@ export function DashboardPage({
   );
 }
 
+/**
+ * The page is named for the view, like its sidebar row. The project and its
+ * website are named once, in the sidebar's project switcher.
+ */
 function DashboardFrame({
-  title,
   tab,
   onTabChange,
   actions,
   children,
 }: {
-  title: string;
   tab: Tab;
   onTabChange?: (tab: Tab) => void;
   actions?: React.ReactNode;
@@ -257,7 +282,7 @@ function DashboardFrame({
   return (
     <div className="o-area-dashboard">
       <PageFrame
-        head={<PageHead title={title} actions={actions} />}
+        head={<PageHead title="Dashboard" actions={actions} />}
         band={<ViewTabs value={tab} onChange={onTabChange} />}
       >
         {children}
@@ -276,6 +301,9 @@ function ViewTabs({
   value: Tab;
   onChange?: (tab: Tab) => void;
 }) {
+  const tabs = useReadOnly()
+    ? TABS.filter((tab) => tab.value !== "backlinks")
+    : TABS;
   const box = useRef<HTMLDivElement>(null);
   const lz = useRef<HTMLSpanElement>(null);
   useLozenge(box, lz, value);
@@ -289,8 +317,8 @@ function ViewTabs({
         const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
         if (!step || !onChange) return;
         event.preventDefault();
-        const index = TABS.findIndex((item) => item.value === value);
-        const next = TABS[(index + step + TABS.length) % TABS.length];
+        const index = tabs.findIndex((item) => item.value === value);
+        const next = tabs[(index + step + tabs.length) % tabs.length];
         onChange(next.value);
         box.current
           ?.querySelector<HTMLButtonElement>(`[data-value="${next.value}"]`)
@@ -298,7 +326,7 @@ function ViewTabs({
       }}
     >
       <span ref={lz} className="o-lz o-thick o-cast" aria-hidden />
-      {TABS.map((item) => {
+      {tabs.map((item) => {
         const on = item.value === value;
         return (
           <button
@@ -351,45 +379,27 @@ export function DashboardSkeleton({ tab = "overview" }: { tab?: Tab }) {
     <div className="o-area-dashboard" aria-busy>
       <PageFrame
         head={
-          <header className="o-page-head">
-            {/* Same line box as the real title, so the tabs don't move when
-                the page arrives. */}
-            <div className="o-page-head-text">
-              <h1 className="o-dash-ghost-line">
-                <Ghost width={220} height={14} />
-              </h1>
-            </div>
-          </header>
+          <PageHead
+            title="Dashboard"
+            actions={<Ghost width={128} height={28} />}
+          />
         }
         band={<ViewTabs value={tab} />}
       >
-        <div className="o-dash-grid" aria-hidden>
-          {[true, false, false].map((wide, index) => (
-            <section
-              key={index}
-              className={
-                wide
-                  ? "o-panel o-thick o-cast o-dash-panel o-wide"
-                  : "o-panel o-thick o-cast o-dash-panel"
+        {tab === "overview" ? (
+          <OverviewSkeleton />
+        ) : (
+          <section className="o-panel o-thick o-cast">
+            <header className="o-res-head">
+              <Ghost width={140} />
+            </header>
+            <SkeletonRows
+              label={
+                tab === "keywords" ? "Loading keywords" : "Loading backlinks"
               }
-            >
-              <header className="o-dash-head">
-                <Ghost width={140} />
-              </header>
-              <div className="o-dash-body">
-                <div className="o-dash-stats">
-                  {[64, 56, 72, 48].slice(0, wide ? 4 : 3).map((w, i) => (
-                    <div key={i} className="o-stat">
-                      <Ghost width={72} height={6} />
-                      <Ghost width={w} height={14} className="o-dash-ghost-v" />
-                    </div>
-                  ))}
-                </div>
-                <div className="o-dash-ghost-chart" />
-              </div>
-            </section>
-          ))}
-        </div>
+            />
+          </section>
+        )}
       </PageFrame>
     </div>
   );

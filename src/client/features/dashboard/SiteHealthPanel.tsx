@@ -1,3 +1,4 @@
+import { useReadOnly } from "@/client/features/team/readOnly";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -54,6 +55,7 @@ export function SiteHealthPanel({
   retrying: boolean;
   onRetry: () => void;
 }) {
+  const readOnly = useReadOnly();
   const queryClient = useQueryClient();
   const scan = useMutation({
     mutationFn: () =>
@@ -85,6 +87,15 @@ export function SiteHealthPanel({
       </DashPanel>
     );
 
+  if (!audit && readOnly)
+    return (
+      <DashPanel id="health" title="Site health" icon={icon}>
+        <div className="o-msg o-dash-fill">
+          <h3>No site audits yet</h3>
+        </div>
+      </DashPanel>
+    );
+
   if (!audit)
     return (
       <DashPanel id="health" title="Site health" icon={icon}>
@@ -109,7 +120,7 @@ export function SiteHealthPanel({
             {domain ? (
               <button
                 type="button"
-                className="o-btn o-btn-primary o-sm"
+                className="o-btn o-btn-secondary o-sm"
                 disabled={scan.isPending}
                 onClick={() => scan.mutate()}
               >
@@ -120,7 +131,7 @@ export function SiteHealthPanel({
               <Link
                 to="/p/$projectId/settings"
                 params={{ projectId }}
-                className="o-btn o-btn-primary o-sm"
+                className="o-btn o-btn-secondary o-sm"
               >
                 Add your website
               </Link>

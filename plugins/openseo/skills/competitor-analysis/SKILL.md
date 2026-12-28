@@ -41,6 +41,8 @@ Deliver through the `seo-report` skill, saving with `skill: "competitor-analysis
 - `search_local_businesses`, `get_local_serp_results`, and `get_google_business_questions`: use for local SEO competitors when Maps/local-pack visibility, nearby businesses, categories, or Google Q&A matter.
 - `get_serp_results`: validate direct head-to-head SERPs for important keywords.
 - `research_keywords`: expand gaps or category terms when needed.
+- `scrape_page`: read a competitor's ranking page as Markdown with its title, headings, word count, and schema types, for page-level claims.
+- `map_website`: list the competitor's URLs (pass `urlRegex` or `search` to narrow it to a section such as `/blog/`) to see which content they publish.
 
 ## Workflow
 
@@ -73,7 +75,7 @@ If a report template applies (see the report format), its sections and tone repl
 
 Use the report shape from `get_report_format`: the verdict, "What to do", the moves, then the data. For a competitor analysis:
 
-1. **Verdict**: the biggest lesson in one sentence. What the competitor does that works, and where they can be beaten, with the number behind it.
+1. **Verdict**: lead with where you can compete. Explain what works for the competitor. Put the supporting figure in the plan or facts.
 2. **The moves**: one per opening worth acting on, most winnable first, three at most.
    - **Facts**: the theme's estimated demand, the competitor's position, and the user's position or "No page".
    - **Do this**: the page to build or improve and the angle that answers the same intent better. Never "copy their page".
@@ -87,7 +89,7 @@ Use the report shape from `get_report_format`: the verdict, "What to do", the mo
 
 - Do not treat all competitor keywords as desirable. Filter for business fit.
 - Separate evidence from inference.
-- Do not infer competitor page/content-type patterns from keyword rows alone; use SERP or web evidence for page-level claims.
+- Do not infer competitor page/content-type patterns from keyword rows alone; use `get_serp_results` or a `scrape_page` read for page-level claims.
 - For local SEO, do not infer Maps/local-pack strength from national organic domain metrics alone; use local business and local SERP tools when the location is known or reasonably discoverable.
 - Do not recommend copying content; recommend a stronger angle or better answer to the same intent.
 - If the user's domain is unavailable, frame the analysis as competitor-only.

@@ -1,3 +1,4 @@
+import { useReadOnly } from "@/client/features/team/readOnly";
 import { useMemo, type ReactNode } from "react";
 import { PlusIcon, MagnifyingGlassMinusIcon } from "@phosphor-icons/react";
 import {
@@ -9,6 +10,7 @@ import {
   SectionMessage,
   type GridSort,
 } from "@/client/components/optic";
+import { useMoney } from "@/client/lib/useMoney";
 import type { RankPositionMatrixCell } from "@/serverFunctions/rank-tracking";
 import type {
   RankTrackingConfig,
@@ -94,6 +96,8 @@ export function KeywordsPanel({
   /** Set when a refetch failed with rows still on screen. */
   refetchError: ReactNode;
 }) {
+  const readOnly = useReadOnly();
+  const money = useMoney();
   const filtered = rows.length !== allRows.length;
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
   const start = (page - 1) * pageSize + 1;
@@ -170,17 +174,21 @@ export function KeywordsPanel({
           divider
           title="No keywords yet"
           actions={
-            <button
-              type="button"
-              className="o-btn o-btn-primary o-sm"
-              onClick={onAddKeywords}
-            >
-              <PlusIcon aria-hidden />
-              Add keywords
-            </button>
+            !readOnly && (
+              <button
+                type="button"
+                className="o-btn o-btn-primary o-sm"
+                onClick={onAddKeywords}
+              >
+                <PlusIcon aria-hidden />
+                Add keywords
+              </button>
+            )
           }
         >
-          Add the keywords you want to track for {config.domain}.
+          {!readOnly && (
+            <>Add the keywords you want to track for {config.domain}.</>
+          )}
         </SectionMessage>
       ) : rows.length === 0 ? (
         <NoMatches rows={allRows} filters={filters} onFilters={onFilters} />
@@ -196,6 +204,7 @@ export function KeywordsPanel({
             />
           ) : (
             <KeywordTable
+              money={money}
               rows={pageRows}
               config={config}
               device={device}
@@ -206,7 +215,7 @@ export function KeywordsPanel({
               onSelect={onSelect}
               currentId={currentId}
               onOpen={onOpen}
-              onSetPinned={onSetPinned}
+              onSetPinned={readOnly ? undefined : onSetPinned}
             />
           )}
           <footer className="o-res-foot">
@@ -249,9 +258,10 @@ function NoMatches({
   filters: Filters;
   onFilters: (filters: Filters) => void;
 }) {
+  const money = useMoney();
   const best = useMemo(
-    () => bestFilterToRemove(rows, filters),
-    [rows, filters],
+    () => bestFilterToRemove(rows, filters, money),
+    [rows, filters, money],
   );
   return (
     <SectionMessage

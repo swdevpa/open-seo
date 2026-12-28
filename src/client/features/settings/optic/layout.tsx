@@ -27,6 +27,7 @@ export function WorkspacePage({
   description,
   actions,
   nav,
+  dock,
   wide = false,
   children,
 }: {
@@ -38,6 +39,7 @@ export function WorkspacePage({
   actions?: ReactNode;
   /** A `NavSeg` of the page's sections. */
   nav?: ReactNode;
+  dock?: ReactNode;
   /** Use the full content width (lists), not the settings column. */
   wide?: boolean;
   children: ReactNode;
@@ -45,6 +47,7 @@ export function WorkspacePage({
   return (
     <div className={cn("o-area-workspace", wide && "o-ws-wide")}>
       <PageFrame
+        dock={dock}
         head={
           <div className="o-ws-top">
             <PageHead
@@ -264,6 +267,35 @@ export function LoadError({
     >
       {error ? getStandardErrorMessage(error, fallback) : fallback}
     </Note>
+  );
+}
+
+/**
+ * A compact message's shape while its section loads, for a list that starts
+ * empty: the empty message lands in the same space. `lines` is 1 for a title
+ * alone, 2 with a sentence under it.
+ */
+export function GhostMessage({
+  lines = 2,
+  label = "Loading",
+}: {
+  lines?: 1 | 2;
+  label?: string;
+}) {
+  return (
+    <div className="o-msg o-compact" role="status" aria-label={label}>
+      <span className="o-ic">
+        <span className="o-ghost" style={{ width: 16, height: 16 }} />
+      </span>
+      <h3 className="o-ws-ghost-line">
+        <span className="o-ghost" style={{ width: 160 }} />
+      </h3>
+      {lines === 2 ? (
+        <p className="o-ws-ghost-line">
+          <span className="o-ghost" style={{ width: 260 }} />
+        </p>
+      ) : null}
+    </div>
   );
 }
 
